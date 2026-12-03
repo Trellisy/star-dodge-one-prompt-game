@@ -20,3 +20,5 @@ try {
   console.error(`POST.json could not be copied from ${BOT_DIR}: ${(err as Error).message}`);
   process.exit(1);
 }
+
+// post-x-the-agent-builds-a-game-from-20261202-0800: second in-session edit; entry unchanged, output identical.
