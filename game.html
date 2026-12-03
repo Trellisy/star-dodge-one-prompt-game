@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Star Dodge — one prompt, one game</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b1026;display:flex;align-items:center;justify-content:center;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+  #wrap{position:relative;width:640px;max-width:96vw}
+  canvas{display:block;width:100%;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.6);background:#0b1026}
+  #hint{text-align:center;color:#9fb0ff;font-size:13px;margin-top:10px}
+  #hint b{color:#fff}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="640" height="480"></canvas>
+  <div id="hint">Move with <b>&larr; &rarr;</b> or <b>A / D</b> &nbsp;·&nbsp; Dodge the falling stars &nbsp;·&nbsp; 60 seconds, 3 lives &nbsp;·&nbsp; Press <b>R</b> to restart</div>
+</div>
+<script>
+"use strict";
+/* Star Dodge — a tiny browser game built by an AI agent from one prompt:
+   "Build a tiny browser game: dodge the falling stars with the arrow keys —
+    60 seconds, 3 lives, one point for every star you dodge." */
+const cv = document.getElementById("game");
+const ctx = cv.getContext("2d");
+const W = cv.width, H = cv.height;
+
+const state = {
+  mode: "start",      // start | playing | over
+  score: 0,
+  lives: 3,
+  timeLeft: 60,
+  px: W / 2,          // player x
+  stars: [],
+  spawnIn: 0,
+  speed: 1,
+  invulnUntil: 0,
+  elapsed: 0,
+};
+
+const keys = {};
+window.__game = state; // debug handle: lets the video session read score/lives/mode
+addEventListener("keydown", e => {
+  keys[e.key] = true;
+  if (["ArrowLeft", "ArrowRight", " "].includes(e.key)) e.preventDefault();
+  if (e.key === "r" || e.key === "R") reset();
+  if ((e.key === " " || e.key === "Enter") && state.mode !== "playing") start();
+});
+addEventListener("keyup", e => { keys[e.key] = false; });
+cv.addEventListener("pointermove", e => {
+  const r = cv.getBoundingClientRect();
+  state.px = (e.clientX - r.left) / r.width * W;
+});
+cv.addEventListener("pointerdown", () => { if (state.mode !== "playing") start(); });
+
+function start() {
+  state.mode = "playing";
+  state.score = 0; state.lives = 3; state.timeLeft = 60;
+  state.stars = []; state.spawnIn = 0; state.speed = 1; state.elapsed = 0;
+  state.px = W / 2;
+}
+function reset() { start(); }
+
+function spawnStar() {
+  const r = 8 + Math.random() * 14;
+  state.stars.push({
+    x: r + Math.random() * (W - 2 * r),
+    y: -r,
+    r,
+    vy: (1.6 + Math.random() * 1.8) * state.speed,
+    vx: (Math.random() - 0.5) * 0.8,
+    rot: Math.random() * Math.PI,
+    vr: (Math.random() - 0.5) * 0.05,
+  });
+}
+
+function drawStar(x, y, r, rot) {
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(rot);
+  ctx.fillStyle = "#ffd166";
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const rr = i % 2 === 0 ? r : r * 0.45;
+    const a = i * Math.PI / 5 - Math.PI / 2;
+    ctx[i === 0 ? "moveTo" : "lineTo"](Math.cos(a) * rr, Math.sin(a) * rr);
+  }
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+function drawPlayer() {
+  const blink = Date.now() < state.invulnUntil && Math.floor(Date.now() / 120) % 2 === 0;
+  if (blink) return;
+  const x = state.px, y = H - 44;
+  ctx.fillStyle = "#4cc9f0";
+  ctx.beginPath();
+  ctx.moveTo(x, y - 22); ctx.lineTo(x - 18, y + 14); ctx.lineTo(x + 18, y + 14);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "#f72585";
+  ctx.beginPath(); ctx.arc(x, y + 2, 6, 0, Math.PI * 2); ctx.fill();
+  // flame
+  ctx.fillStyle = "#ffb703";
+  ctx.beginPath();
+  ctx.moveTo(x - 7, y + 14); ctx.lineTo(x, y + 26 + Math.random() * 6); ctx.lineTo(x + 7, y + 14);
+  ctx.closePath(); ctx.fill();
+}
+
+function drawHUD() {
+  ctx.fillStyle = "#fff";
+  ctx.font = "bold 20px system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText("SCORE " + state.score, 14, 30);
+  ctx.textAlign = "center";
+  ctx.fillText("TIME " + Math.ceil(state.timeLeft) + "s", W / 2, 30);
+  ctx.textAlign = "right";
+  ctx.fillText("♥".repeat(state.lives) + "♡".repeat(3 - state.lives), W - 14, 30);
+}
+
+function drawCenter(title, sub) {
+  ctx.fillStyle = "rgba(5,8,24,0.72)";
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#fff";
+  ctx.textAlign = "center";
+  ctx.font = "bold 44px system-ui, sans-serif";
+  ctx.fillText(title, W / 2, H / 2 - 30);
+  ctx.font = "20px system-ui, sans-serif";
+  ctx.fillStyle = "#c7d2ff";
+  const lines = sub.split("\n");
+  lines.forEach((ln, i) => ctx.fillText(ln, W / 2, H / 2 + 12 + i * 28));
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.05);
+  last = now;
+  ctx.clearRect(0, 0, W, H);
+
+  // starfield background
+  ctx.fillStyle = "#0b1026";
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "rgba(255,255,255,0.5)";
+  for (let i = 0; i < 40; i++) {
+    const sx = (i * 137) % W, sy = (i * 89) % H;
+    ctx.fillRect(sx, sy, 2, 2);
+  }
+
+  if (state.mode === "playing") {
+    state.elapsed += dt;
+    state.timeLeft = Math.max(0, 60 - state.elapsed);
+    state.speed = 1 + state.elapsed / 30; // faster over time
+
+    if (keys["ArrowLeft"] || keys["a"] || keys["A"]) state.px -= 340 * dt;
+    if (keys["ArrowRight"] || keys["d"] || keys["D"]) state.px += 340 * dt;
+    state.px = Math.max(24, Math.min(W - 24, state.px));
+
+    state.spawnIn -= dt;
+    if (state.spawnIn <= 0) { spawnStar(); state.spawnIn = 0.55 / state.speed; }
+
+    const py = H - 44;
+    for (let i = state.stars.length - 1; i >= 0; i--) {
+      const s = state.stars[i];
+      s.y += s.vy * 60 * dt; s.x += s.vx * 60 * dt; s.rot += s.vr;
+      if (s.y - s.r > H) { state.stars.splice(i, 1); state.score += 1; continue; }
+      const dx = s.x - state.px, dy = s.y - py;
+      if (Date.now() > state.invulnUntil && dx * dx + dy * dy < (s.r + 16) * (s.r + 16)) {
+        state.stars.splice(i, 1);
+        state.lives -= 1;
+        state.invulnUntil = Date.now() + 1500;
+        if (state.lives <= 0) { state.mode = "over"; }
+      }
+    }
+    if (state.timeLeft <= 0 && state.mode === "playing") state.mode = "over";
+
+    state.stars.forEach(s => drawStar(s.x, s.y, s.r, s.rot));
+    drawPlayer();
+    drawHUD();
+  } else if (state.mode === "start") {
+    drawCenter("★ STAR DODGE ★", "Dodge the falling stars — don't let one hit you!\n← → or A / D to move · 60 seconds · 3 lives\nPress SPACE or click to play");
+  } else {
+    state.stars.forEach(s => drawStar(s.x, s.y, s.r, s.rot));
+    drawHUD();
+    drawCenter(state.timeLeft <= 0 ? "TIME UP!" : "GAME OVER", "Final score: " + state.score + "\nPress R or SPACE to play again");
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
